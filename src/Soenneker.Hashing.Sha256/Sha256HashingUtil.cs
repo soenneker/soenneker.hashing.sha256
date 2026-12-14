@@ -37,7 +37,7 @@ public sealed class Sha256HashingUtil : ISha256HashingUtil
 
     public string Hash(ReadOnlySpan<char> value)
     {
-        int byteCount = _utf8.GetByteCount(value);
+        int byteCount = value.Length <= _stackallocThreshold / 3 ? value.Length * 3 : _utf8.GetByteCount(value);
         byte[]? rented = null;
         Span<byte> utf8 = byteCount <= _stackallocThreshold
             ? stackalloc byte[byteCount]
@@ -45,8 +45,8 @@ public sealed class Sha256HashingUtil : ISha256HashingUtil
 
         try
         {
-            _utf8.GetBytes(value, utf8);
-            return HashToString(utf8);
+            int written = _utf8.GetBytes(value, utf8);
+            return HashToString(utf8[..written]);
         }
         finally
         {
@@ -105,7 +105,7 @@ public sealed class Sha256HashingUtil : ISha256HashingUtil
         if (!TryDecodeHash(expectedHash, decodedHash))
             return false;
 
-        int byteCount = _utf8.GetByteCount(value);
+        int byteCount = value.Length <= _stackallocThreshold / 3 ? value.Length * 3 : _utf8.GetByteCount(value);
         byte[]? rented = null;
         Span<byte> utf8 = byteCount <= _stackallocThreshold
             ? stackalloc byte[byteCount]
@@ -113,8 +113,8 @@ public sealed class Sha256HashingUtil : ISha256HashingUtil
 
         try
         {
-            _utf8.GetBytes(value, utf8);
-            return Verify(utf8, decodedHash);
+            int written = _utf8.GetBytes(value, utf8);
+            return Verify(utf8[..written], decodedHash);
         }
         finally
         {
@@ -148,13 +148,16 @@ public sealed class Sha256HashingUtil : ISha256HashingUtil
         return await Verify(stream, decodedHash, cancellationToken).ConfigureAwait(false);
     }
 
-    private static FileStream OpenFile(string path) => new(path, new FileStreamOptions
+    private static readonly FileStreamOptions _readOptions = new()
     {
         Mode = FileMode.Open,
         Access = FileAccess.Read,
         Share = FileShare.Read,
-        Options = FileOptions.Asynchronous | FileOptions.SequentialScan
-    });
+        Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
+        BufferSize = 1
+    };
+
+    private static FileStream OpenFile(string path) => new(path, _readOptions);
 
     private static void ValidatePath(string path)
     {
